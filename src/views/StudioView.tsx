@@ -1,12 +1,9 @@
-import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type ChangeEvent, type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { motion } from 'motion/react'
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   CloudUpload,
-  Copy,
   Download,
   ExternalLink,
   FileCode2,
@@ -16,15 +13,17 @@ import {
   Loader2,
   Printer,
   RotateCcw,
-  Smartphone,
   Upload,
   Wifi,
   X,
 } from 'lucide-react'
 import { ActionButtonsEditor } from '../components/ActionButtonsEditor.tsx'
-import { GuestConciergeCard } from '../components/GuestConciergeCard.tsx'
-import { TentCardPreview } from '../components/TentCardPreview.tsx'
+import { B1zBackLink, b1zFocusRing, LiveStatusPill } from '../components/B1zBrand.tsx'
+import { InteractiveStage, type PreviewTab } from '../components/InteractiveStage.tsx'
+import { SpotlightCard } from '../components/SpotlightCard.tsx'
+import { ToastStack, type ToastItem } from '../components/ToastStack.tsx'
 import { ApiError, saveHotel } from '../lib/api.ts'
+import { fireBrandConfetti } from '../lib/confetti.ts'
 import { buildStandaloneGuestHtml } from '../lib/guestHtml.ts'
 import { compressLogoFile } from '../lib/imageCompress.ts'
 import { buildRoomTargetUrl } from '../lib/qr.ts'
@@ -48,17 +47,19 @@ import {
 import { getUtf8ByteLength, isValidSlug, normalizeSlug } from '../shared/validation.ts'
 import { sanitizeWhatsAppNumber } from '../shared/whatsapp.ts'
 
-type PreviewTab = 'card' | 'mobile'
-
 function formatKb(bytes: number): string {
   return `${Math.round((bytes / 1024) * 10) / 10} KB`
 }
+
+const inputClass =
+  'mt-1.5 w-full rounded-lg border border-input bg-canvas/60 px-3 py-2 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/60 focus:border-foreground/35 focus:bg-card focus:ring-2 focus:ring-ring'
 
 export function StudioView() {
   const [draft, setDraft] = useState<StudioDraft>(() => loadStudioDraft())
   const [managerPin, setManagerPin] = useState('')
   const [previewTab, setPreviewTab] = useState<PreviewTab>('card')
   const [roomIndex, setRoomIndex] = useState(0)
+  const [direction, setDirection] = useState<1 | -1>(1)
   const [savedNotice, setSavedNotice] = useState(false)
 
   const [logoBusy, setLogoBusy] = useState(false)
@@ -73,17 +74,23 @@ export function StudioView() {
   const [pdfProgress, setPdfProgress] = useState<{ current: number; total: number } | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
   const [copiedUrl, setCopiedUrl] = useState(false)
-  const [importFeedback, setImportFeedback] = useState<string | null>(null)
+  const [toasts, setToasts] = useState<ToastItem[]>([])
 
   const logoInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
 
-  // Always prefer the canonical stay.b1z.app origin for printed QR cards when on localhost
-  // or allow live preview against current origin when opening links directly.
   const qrOrigin = PUBLIC_ORIGIN
   const isLocalHost =
     window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
   const appBase = isLocalHost ? window.location.origin : PUBLIC_ORIGIN
+
+  const pushToast = useCallback((kind: ToastItem['kind'], message: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    setToasts((prev) => [...prev.slice(-2), { id, kind, message }])
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id))
+    }, 3600)
+  }, [])
 
   useEffect(() => {
     saveStudioDraft(draft)
@@ -111,10 +118,16 @@ export function StudioView() {
   )
 
   const logoBytes = draft.logoDataUrl ? getUtf8ByteLength(draft.logoDataUrl) : 0
+  const brand = draft.brandColor || '#1E3A34'
 
   const updateDraft = <K extends keyof StudioDraft>(key: K, value: StudioDraft[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
     setExportError(null)
+  }
+
+  const handleSelectRoom = (nextIndex: number, dir: 1 | -1) => {
+    setDirection(dir)
+    setRoomIndex(nextIndex)
   }
 
   const handleLogoChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -127,6 +140,7 @@ export function StudioView() {
     try {
       const compressed = await compressLogoFile(file)
       updateDraft('logoDataUrl', compressed)
+      pushToast('success', `Logo compressed (${formatKb(getUtf8ByteLength(compressed))})`)
     } catch (err) {
       setLogoError(err instanceof Error ? err.message : 'Logo upload failed.')
     } finally {
@@ -176,18 +190,17 @@ export function StudioView() {
         managerPin.trim(),
       )
       setDraft((prev) => ({ ...prev, slug: result.hotel.slug, linkMode: 'live' }))
-      setPublishStatus({
-        kind: 'success',
-        message:
-          result.mode === 'created'
-            ? `Published! Live at /h/${result.hotel.slug}. Print cards once, edit anytime with your PIN.`
-            : `Updated /h/${result.hotel.slug}. Every printed QR card now shows your latest settings.`,
-      })
+      const message =
+        result.mode === 'created'
+          ? `Published live at /h/${result.hotel.slug}! Print cards once, edit anytime.`
+          : `Updated /h/${result.hotel.slug}! Every printed QR card is live.`
+      setPublishStatus({ kind: 'success', message })
+      pushToast('success', message)
+      fireBrandConfetti(brand).catch(() => {})
     } catch (err) {
-      setPublishStatus({
-        kind: 'error',
-        message: err instanceof ApiError ? err.message : 'Could not reach the Worker API.',
-      })
+      const msg = err instanceof ApiError ? err.message : 'Could not reach the Worker API.'
+      setPublishStatus({ kind: 'error', message: msg })
+      pushToast('error', msg)
     } finally {
       setPublishBusy(false)
     }
@@ -207,13 +220,18 @@ export function StudioView() {
       const bytes = await generateTentCardsPdf(draft, rooms, qrOrigin, (current, total) => {
         setPdfProgress({ current, total })
       })
-      const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
-        type: 'application/pdf',
-      })
+      const blob = new Blob(
+        [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+        { type: 'application/pdf' },
+      )
       const nameSlug = normalizeSlug(draft.slug || draft.hotelName) || 'hotel'
       downloadBlob(blob, `${nameSlug}-tent-cards-${rooms.length}-rooms.pdf`)
+      pushToast('success', `Exported ${rooms.length} print-ready A6 tent cards (PDF).`)
+      fireBrandConfetti(brand).catch(() => {})
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'PDF generation failed.')
+      const msg = err instanceof Error ? err.message : 'PDF generation failed.'
+      setExportError(msg)
+      pushToast('error', msg)
     } finally {
       setPdfProgress(null)
     }
@@ -224,22 +242,23 @@ export function StudioView() {
     const html = buildStandaloneGuestHtml(draft)
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
     downloadBlob(blob, 'guest.html')
+    pushToast('info', 'Downloaded standalone guest.html for self-hosting.')
   }
 
   const handleImportJson = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    setImportFeedback(null)
     try {
       const text = await file.text()
       const restored = parseImportedDraftJson(text)
       setDraft(restored)
       setRoomIndex(0)
-      setImportFeedback(`Restored "${restored.hotelName}" backup.`)
-      window.setTimeout(() => setImportFeedback(null), 2600)
+      pushToast('success', `Restored "${restored.hotelName}" backup.`)
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Invalid backup JSON file.')
+      const msg = err instanceof Error ? err.message : 'Invalid backup JSON file.'
+      setExportError(msg)
+      pushToast('error', msg)
     }
   }
 
@@ -251,15 +270,17 @@ export function StudioView() {
     setRoomIndex(0)
     setPublishStatus(null)
     setExportError(null)
+    pushToast('info', 'Reset studio to sample property.')
   }
 
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(targetLink.url)
       setCopiedUrl(true)
+      pushToast('success', `Copied QR target URL for ${sampleRoom}.`)
       window.setTimeout(() => setCopiedUrl(false), 1600)
     } catch {
-      // Ignore clipboard failures in restricted environments
+      pushToast('error', 'Clipboard access blocked.')
     }
   }
 
@@ -272,35 +293,45 @@ export function StudioView() {
     ? `${appBase}/admin/${normalizeSlug(draft.slug)}`
     : ''
 
+  const pdfPct = pdfProgress
+    ? Math.round((pdfProgress.current / Math.max(1, pdfProgress.total)) * 100)
+    : 0
+
   return (
-    <div className="min-h-screen bg-[#F6F3EE] text-[#1A1816]">
-      {/* Header */}
-      <header className="sticky top-0 z-20 border-b border-[#DFD7CC] bg-[#F6F3EE]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-bold text-white shadow-sm"
-              style={{ backgroundColor: draft.brandColor || '#1E3A34' }}
-            >
-              S
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-display text-xl font-bold leading-none tracking-tight">
-                  Stay by b1z
-                </span>
-                <span className="hidden rounded-full bg-[#EBE5DC] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-[#4D473F] sm:inline-block">
-                  £0 / mo · No Login
-                </span>
-              </div>
-              <p className="mt-0.5 text-[11px] text-[#686158]">
-                Room-tagged QR concierge &amp; A6 bedside card studio
-                {savedNotice && <span className="ml-2 text-emerald-700">· Draft saved</span>}
-              </p>
-            </div>
+    <div
+      className="relative min-h-screen bg-canvas text-foreground"
+      style={{ '--brand-aura': brand } as CSSProperties}
+    >
+      {/* Dynamic Ambient Brand Aura + b1z.app Dot Grid */}
+      <div aria-hidden="true" className="dot-grid pointer-events-none fixed inset-0 -z-0 opacity-45" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 -top-40 -z-0 h-[440px] opacity-[0.16] blur-3xl transition-colors duration-700"
+        style={{
+          background: `radial-gradient(60% 70% at 22% 30%, ${brand}, transparent 70%), radial-gradient(50% 60% at 82% 15%, oklch(0.596 0.145 163.225), transparent 72%)`,
+        }}
+      />
+
+      {/* Frosted Sticky Command Header matching b1z.app StudioHeader */}
+      <header className="sticky top-0 z-40 h-14 border-b border-hairline bg-card/85 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <B1zBackLink />
+            <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+            <span className="truncate text-[14px] font-semibold tracking-[-0.02em] text-foreground">
+              Stay by b1z
+            </span>
+            <span className="hidden lg:inline-flex">
+              <LiveStatusPill label="£0/mo • Live KV" />
+            </span>
+            {savedNotice && (
+              <span className="hidden text-[11px] font-medium text-success xl:inline">
+                Draft saved
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <input
               ref={importInputRef}
               type="file"
@@ -308,641 +339,645 @@ export function StudioView() {
               onChange={handleImportJson}
               className="hidden"
             />
-            <button
+            <motion.button
               type="button"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.97 }}
               onClick={() => importInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4CBBF] bg-white px-3 py-2 text-xs font-semibold text-[#1A1816] transition hover:bg-[#FAF8F5]"
+              className={`hidden h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12px] font-medium text-foreground shadow-card transition-shadow hover:shadow-lift sm:inline-flex ${b1zFocusRing}`}
             >
-              <Upload className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Restore JSON</span>
-            </button>
-            <button
+              <Upload className="size-3.5" />
+              Restore
+            </motion.button>
+            <motion.button
               type="button"
-              onClick={() => exportDraftJson(draft)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4CBBF] bg-white px-3 py-2 text-xs font-semibold text-[#1A1816] transition hover:bg-[#FAF8F5]"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => {
+                exportDraftJson(draft)
+                pushToast('info', 'Downloaded JSON backup file.')
+              }}
+              className={`hidden h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-[12px] font-medium text-foreground shadow-card transition-shadow hover:shadow-lift sm:inline-flex ${b1zFocusRing}`}
             >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Backup</span>
-            </button>
-            <button
+              <Download className="size-3.5" />
+              Backup
+            </motion.button>
+            <motion.button
               type="button"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.97 }}
               onClick={handleDownloadPdf}
               disabled={pdfProgress !== null}
-              className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
-              style={{ backgroundColor: draft.brandColor || '#1E3A34' }}
+              className={`relative inline-flex h-9 items-center gap-2 overflow-hidden rounded-full bg-primary px-4 text-[12px] font-medium text-primary-foreground shadow-card transition-shadow hover:shadow-lift disabled:opacity-75 ${b1zFocusRing}`}
             >
-              {pdfProgress ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  PDF {pdfProgress.current}/{pdfProgress.total}
-                </>
-              ) : (
-                <>
-                  <FileDown className="h-3.5 w-3.5" />
-                  Export A6 PDF ({rawRoomCount || 0})
-                </>
+              {pdfProgress && (
+                <motion.span
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-0 bg-white/15"
+                  initial={{ width: 0 }}
+                  animate={{ width: `${pdfPct}%` }}
+                  transition={{ duration: 0.15 }}
+                />
               )}
-            </button>
+              <span className="relative z-10 inline-flex items-center gap-1.5">
+                {pdfProgress ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    PDF {pdfProgress.current}/{pdfProgress.total}
+                  </>
+                ) : (
+                  <>
+                    <FileDown className="size-3.5" />
+                    Export PDF ({rawRoomCount})
+                  </>
+                )}
+              </span>
+            </motion.button>
           </div>
         </div>
       </header>
 
-      {/* Main Split Layout */}
-      <main className="mx-auto grid max-w-[1360px] gap-7 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_440px] lg:py-8">
-        {/* Left Configuration Panel */}
-        <div className="space-y-5">
-          {importFeedback && (
-            <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              {importFeedback}
-            </div>
-          )}
+      {/* Main Split Studio */}
+      <main className="relative z-10 mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:py-8">
+        {/* Compact Flagship Hero Strip */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+          className="mb-6 flex flex-wrap items-end justify-between gap-4"
+        >
+          <div>
+            <h1 className="tracking-display text-2xl font-semibold text-foreground sm:text-3xl">
+              Room-Tagged QR Concierge{' '}
+              <span className="text-muted-foreground">&amp; Bedside Card Studio.</span>
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Print A6 vector tent cards once. Update Wi-Fi, hours, and WhatsApp buttons anytime — £0/mo forever.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 sm:hidden">
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground shadow-card"
+            >
+              <Upload className="size-3.5" />
+              Restore
+            </button>
+            <button
+              type="button"
+              onClick={() => exportDraftJson(draft)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground shadow-card"
+            >
+              <Download className="size-3.5" />
+              Backup
+            </button>
+          </div>
+        </motion.div>
 
-          {exportError && (
-            <div className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{exportError}</span>
-            </div>
-          )}
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_460px]">
+          {/* Left Builder Cards */}
+          <div className="space-y-4">
+            {exportError && (
+              <div className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <span>{exportError}</span>
+              </div>
+            )}
 
-          {/* 1. Property Identity */}
-          <section className="rounded-3xl border border-[#DFD7CC] bg-white p-5 shadow-[0_6px_24px_rgba(26,24,22,0.03)] sm:p-6">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-display text-2xl font-semibold text-[#1A1816]">
-                1. Property Identity
-              </h2>
-              <button
-                type="button"
-                onClick={handleReset}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#686158] transition hover:text-[#1A1816]"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Reset sample
-              </button>
-            </div>
+            {/* 1. Property Identity */}
+            <SpotlightCard delay={0.04}>
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                    Step 01
+                  </span>
+                  <h2 className="tracking-display text-lg font-semibold text-foreground">
+                    Property Identity
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition hover:bg-card hover:text-foreground"
+                >
+                  <RotateCcw className="size-3" />
+                  Reset sample
+                </button>
+              </div>
 
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#4D473F]">Hotel Name</label>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={draft.hotelName}
-                  onChange={(e) => updateDraft('hotelName', e.target.value)}
-                  placeholder="The Sapphire House"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2.5 text-sm text-[#1A1816] outline-none focus:border-[#1A1816] focus:bg-white"
-                />
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-foreground">Hotel Name</label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={draft.hotelName}
+                    onChange={(e) => updateDraft('hotelName', e.target.value)}
+                    placeholder="The Sapphire House"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium text-foreground">
+                      Logo Upload{' '}
+                      <span className="font-normal text-muted-foreground">(auto &le; 150 KB)</span>
+                    </label>
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleLogoChange}
+                      className="hidden"
+                    />
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => logoInputRef.current?.click()}
+                        disabled={logoBusy}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-input bg-canvas px-3 py-2 text-xs font-medium text-foreground transition hover:bg-card"
+                      >
+                        {logoBusy ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <ImagePlus className="size-3.5" />
+                        )}
+                        {draft.logoDataUrl ? 'Replace Logo' : 'Upload Logo'}
+                      </motion.button>
+                      {draft.logoDataUrl && (
+                        <>
+                          <img
+                            src={draft.logoDataUrl}
+                            alt="Uploaded logo"
+                            className="h-9 max-w-[80px] rounded-lg border border-hairline bg-white object-contain p-1"
+                          />
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {formatKb(logoBytes)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateDraft('logoDataUrl', '')}
+                            aria-label="Remove logo"
+                            className="rounded-lg p-1 text-muted-foreground hover:bg-red-50 hover:text-destructive"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {logoError && <p className="mt-1.5 text-[11px] text-destructive">{logoError}</p>}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-foreground">Brand Color</label>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      {BRAND_COLOR_PRESETS.map((preset) => (
+                        <button
+                          key={preset.hex}
+                          type="button"
+                          title={preset.name}
+                          onClick={() => updateDraft('brandColor', preset.hex)}
+                          className={`size-7 rounded-full border-2 transition ${
+                            draft.brandColor.toUpperCase() === preset.hex.toUpperCase()
+                              ? 'scale-110 border-foreground shadow-sm'
+                              : 'border-transparent hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: preset.hex }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={draft.brandColor}
+                        onChange={(e) => updateDraft('brandColor', e.target.value.toUpperCase())}
+                        aria-label="Pick custom brand color"
+                        className="h-7 w-8 cursor-pointer rounded-md border border-input bg-card p-0.5"
+                      />
+                      <input
+                        type="text"
+                        value={draft.brandColor}
+                        maxLength={7}
+                        onChange={(e) => {
+                          const val = e.target.value.trim()
+                          if (/^#[0-9a-fA-F]{0,6}$/.test(val)) {
+                            updateDraft('brandColor', val.toUpperCase())
+                          }
+                        }}
+                        className="w-[82px] rounded-md border border-input bg-canvas px-2 py-1 font-mono text-xs uppercase text-foreground outline-none focus:border-foreground/40 focus:bg-card"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </SpotlightCard>
+
+            {/* 2. Guest Essentials */}
+            <SpotlightCard delay={0.08}>
+              <div className="mb-4">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                  Step 02
+                </span>
+                <h2 className="tracking-display text-lg font-semibold text-foreground">
+                  Guest Essentials
+                </h2>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold text-[#4D473F]">
-                    Logo Upload <span className="font-normal text-[#837B70]">(auto &le; 150 KB)</span>
+                  <label className="block text-xs font-medium text-foreground">
+                    Wi-Fi Name (SSID)
                   </label>
                   <input
-                    ref={logoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleLogoChange}
-                    className="hidden"
+                    type="text"
+                    maxLength={64}
+                    value={draft.wifiName}
+                    onChange={(e) => updateDraft('wifiName', e.target.value)}
+                    placeholder="Hotel_Guest"
+                    className={inputClass}
                   />
-                  <div className="mt-1.5 flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => logoInputRef.current?.click()}
-                      disabled={logoBusy}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-xs font-semibold text-[#1A1816] transition hover:bg-[#EBE5DC]"
-                    >
-                      {logoBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ImagePlus className="h-3.5 w-3.5" />
-                      )}
-                      {draft.logoDataUrl ? 'Replace Logo' : 'Upload Logo'}
-                    </button>
-                    {draft.logoDataUrl && (
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-foreground">Wi-Fi Password</label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={draft.wifiPassword}
+                    onChange={(e) => updateDraft('wifiPassword', e.target.value)}
+                    placeholder="Leave blank if open"
+                    className={`${inputClass} font-mono`}
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-foreground">
+                    Reception WhatsApp Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={draft.whatsapp}
+                    onChange={(e) => updateDraft('whatsapp', sanitizeWhatsAppNumber(e.target.value))}
+                    placeholder="+44 7700 900123"
+                    className={`${inputClass} font-mono`}
+                  />
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Include country code. Auto-strips +, spaces, and dashes
+                    {draft.whatsapp ? (
                       <>
-                        <img
-                          src={draft.logoDataUrl}
-                          alt="Uploaded logo"
-                          className="h-9 max-w-[80px] rounded-lg border border-[#DFD7CC] bg-white object-contain p-1"
-                        />
-                        <span className="text-[11px] text-[#686158]">{formatKb(logoBytes)}</span>
-                        <button
-                          type="button"
-                          onClick={() => updateDraft('logoDataUrl', '')}
-                          aria-label="Remove logo"
-                          className="rounded-lg p-1 text-[#686158] hover:bg-red-50 hover:text-red-700"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
+                        {' '}
+                        &rarr; <span className="font-mono text-foreground">wa.me/{draft.whatsapp}</span>
                       </>
-                    )}
-                  </div>
-                  {logoError && <p className="mt-1.5 text-[11px] text-red-700">{logoError}</p>}
+                    ) : null}
+                  </p>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#4D473F]">Brand Color</label>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    {BRAND_COLOR_PRESETS.map((preset) => (
-                      <button
-                        key={preset.hex}
-                        type="button"
-                        title={preset.name}
-                        onClick={() => updateDraft('brandColor', preset.hex)}
-                        className={`h-7 w-7 rounded-full border-2 transition ${
-                          draft.brandColor.toUpperCase() === preset.hex.toUpperCase()
-                            ? 'scale-110 border-[#1A1816]'
-                            : 'border-transparent hover:scale-105'
-                        }`}
-                        style={{ backgroundColor: preset.hex }}
-                      />
-                    ))}
-                    <input
-                      type="color"
-                      value={draft.brandColor}
-                      onChange={(e) => updateDraft('brandColor', e.target.value.toUpperCase())}
-                      aria-label="Pick custom brand color"
-                      className="h-7 w-8 cursor-pointer rounded border border-[#DFD7CC] bg-white p-0.5"
-                    />
-                    <input
-                      type="text"
-                      value={draft.brandColor}
-                      maxLength={7}
-                      onChange={(e) => {
-                        const val = e.target.value.trim()
-                        if (/^#[0-9a-fA-F]{0,6}$/.test(val)) {
-                          updateDraft('brandColor', val.toUpperCase())
-                        }
-                      }}
-                      className="w-[82px] rounded-lg border border-[#DFD7CC] bg-[#FAF8F5] px-2 py-1 font-mono text-xs uppercase text-[#1A1816] outline-none focus:border-[#1A1816]"
-                    />
-                  </div>
+                  <label className="block text-xs font-medium text-foreground">Breakfast Hours</label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={draft.breakfastHours}
+                    onChange={(e) => updateDraft('breakfastHours', e.target.value)}
+                    placeholder="07:00 – 10:30"
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-foreground">Checkout Time</label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={draft.checkoutHours}
+                    onChange={(e) => updateDraft('checkoutHours', e.target.value)}
+                    placeholder="11:00"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-foreground">
+                    Google Review URL{' '}
+                    <span className="font-normal text-muted-foreground">(optional)</span>
+                  </label>
+                  <input
+                    type="url"
+                    maxLength={300}
+                    value={draft.googleReviewUrl}
+                    onChange={(e) => updateDraft('googleReviewUrl', e.target.value)}
+                    placeholder="https://g.page/r/your-hotel/review"
+                    className={inputClass}
+                  />
                 </div>
               </div>
-            </div>
-          </section>
+            </SpotlightCard>
 
-          {/* 2. Guest Essentials */}
-          <section className="rounded-3xl border border-[#DFD7CC] bg-white p-5 shadow-[0_6px_24px_rgba(26,24,22,0.03)] sm:p-6">
-            <h2 className="font-display mb-4 text-2xl font-semibold text-[#1A1816]">
-              2. Guest Essentials
-            </h2>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#4D473F]">Wi-Fi Name (SSID)</label>
-                <input
-                  type="text"
-                  maxLength={64}
-                  value={draft.wifiName}
-                  onChange={(e) => updateDraft('wifiName', e.target.value)}
-                  placeholder="Hotel_Guest"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-sm outline-none focus:border-[#1A1816] focus:bg-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4D473F]">Wi-Fi Password</label>
-                <input
-                  type="text"
-                  maxLength={64}
-                  value={draft.wifiPassword}
-                  onChange={(e) => updateDraft('wifiPassword', e.target.value)}
-                  placeholder="Leave blank if open"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-sm outline-none focus:border-[#1A1816] focus:bg-white"
-                />
+            {/* 3. Rooms & Quick Requests */}
+            <SpotlightCard delay={0.12}>
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                    Step 03
+                  </span>
+                  <h2 className="tracking-display text-lg font-semibold text-foreground">
+                    Rooms &amp; Quick Requests
+                  </h2>
+                </div>
+                <span className="inline-flex items-center rounded-full border border-success/20 bg-success-soft px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-success">
+                  {rawRoomCount} {rawRoomCount === 1 ? 'room' : 'rooms'}
+                </span>
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#4D473F]">
-                  Reception WhatsApp Number
-                </label>
-                <input
-                  type="tel"
-                  value={draft.whatsapp}
-                  onChange={(e) => updateDraft('whatsapp', sanitizeWhatsAppNumber(e.target.value))}
-                  placeholder="+44 7700 900123"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-sm outline-none focus:border-[#1A1816] focus:bg-white"
-                />
-                <p className="mt-1 text-[11px] text-[#686158]">
-                  Include country code. Automatically strips +, spaces, and dashes
-                  {draft.whatsapp ? ` → wa.me/${draft.whatsapp}` : ''}.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#4D473F]">Breakfast Hours</label>
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={draft.breakfastHours}
-                  onChange={(e) => updateDraft('breakfastHours', e.target.value)}
-                  placeholder="07:00 – 10:30"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-sm outline-none focus:border-[#1A1816] focus:bg-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#4D473F]">Checkout Time</label>
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={draft.checkoutHours}
-                  onChange={(e) => updateDraft('checkoutHours', e.target.value)}
-                  placeholder="11:00"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-sm outline-none focus:border-[#1A1816] focus:bg-white"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#4D473F]">
-                  Google Review URL <span className="font-normal text-[#837B70]">(optional)</span>
-                </label>
-                <input
-                  type="url"
-                  maxLength={300}
-                  value={draft.googleReviewUrl}
-                  onChange={(e) => updateDraft('googleReviewUrl', e.target.value)}
-                  placeholder="https://g.page/r/your-hotel/review"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-sm outline-none focus:border-[#1A1816] focus:bg-white"
-                />
-              </div>
-            </div>
-          </section>
-
-          {/* 3. Rooms & Quick Requests */}
-          <section className="rounded-3xl border border-[#DFD7CC] bg-white p-5 shadow-[0_6px_24px_rgba(26,24,22,0.03)] sm:p-6">
-            <h2 className="font-display mb-4 text-2xl font-semibold text-[#1A1816]">
-              3. Rooms &amp; Quick Requests
-            </h2>
-
-            <div className="space-y-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold text-[#4D473F]">
+              <div className="space-y-5">
+                <div>
+                  <label className="block text-xs font-medium text-foreground">
                     Room List or Ranges
                   </label>
-                  <span className="rounded-full bg-[#EBE5DC] px-2.5 py-0.5 text-[11px] font-semibold text-[#1A1816]">
-                    {rawRoomCount} {rawRoomCount === 1 ? 'room' : 'rooms'}
-                  </span>
+                  <textarea
+                    rows={2}
+                    value={draft.roomsInput}
+                    onChange={(e) => {
+                      updateDraft('roomsInput', e.target.value)
+                      setRoomIndex(0)
+                    }}
+                    placeholder="101-140, Suite A, Penthouse"
+                    className={`${inputClass} font-mono`}
+                  />
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Supports ranges like <code className="font-mono text-foreground">101-140</code>,
+                    zero-padded <code className="font-mono text-foreground">01-12</code>, or mixed
+                    names like <code className="font-mono text-foreground">101, 102, Suite A</code>.
+                  </p>
                 </div>
-                <textarea
-                  rows={2}
-                  value={draft.roomsInput}
-                  onChange={(e) => {
-                    updateDraft('roomsInput', e.target.value)
-                    setRoomIndex(0)
-                  }}
-                  placeholder="101-140, Suite A, Penthouse"
-                  className="mt-1.5 w-full rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-3.5 py-2 text-sm outline-none focus:border-[#1A1816] focus:bg-white"
-                />
-                <p className="mt-1 text-[11px] text-[#686158]">
-                  Supports ranges like <code className="font-mono">101-140</code>, zero-padded{' '}
-                  <code className="font-mono">01-12</code>, or mixed names like{' '}
-                  <code className="font-mono">101, 102, Suite A</code>.
-                </p>
-              </div>
 
-              <label className="flex cursor-pointer items-start justify-between gap-4 rounded-2xl border border-[#DFD7CC] bg-[#FAF8F5] p-3.5 transition hover:border-[#1A1816]/30">
-                <div className="flex items-start gap-2.5">
-                  <Wifi className="mt-0.5 h-4 w-4 shrink-0 text-[#4D473F]" />
-                  <div>
-                    <p className="text-xs font-semibold text-[#1A1816]">
-                      Include separate instant Wi-Fi QR on printed card
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-[#686158]">
-                      Keep OFF so printed cards never break if your Wi-Fi password changes. Turn ON
-                      only if your Wi-Fi credentials are permanent.
-                    </p>
+                <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-hairline bg-canvas/60 p-3.5 transition hover:bg-canvas">
+                  <div className="flex items-start gap-2.5">
+                    <Wifi className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <div>
+                      <p className="text-xs font-semibold text-foreground">
+                        Include separate instant Wi-Fi QR on printed card
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        Keep OFF so printed cards never break if your Wi-Fi password changes. Turn
+                        ON only if your Wi-Fi credentials are permanent.
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={draft.includeWifiQr}
-                  onChange={(e) => updateDraft('includeWifiQr', e.target.checked)}
-                  className="mt-1 h-4 w-4 shrink-0 accent-[#1E3A34]"
-                />
-              </label>
-
-              <div>
-                <label className="mb-2 block text-xs font-semibold text-[#4D473F]">
-                  Quick Request Buttons
+                  <input
+                    type="checkbox"
+                    checked={draft.includeWifiQr}
+                    onChange={(e) => updateDraft('includeWifiQr', e.target.checked)}
+                    className="mt-1 size-4 shrink-0 accent-[#0A0A0B]"
+                  />
                 </label>
-                <ActionButtonsEditor
-                  buttons={draft.buttons}
-                  onChange={(next) => updateDraft('buttons', next)}
-                />
+
+                <div>
+                  <label className="mb-2 block text-xs font-medium text-foreground">
+                    Quick Request Buttons
+                  </label>
+                  <ActionButtonsEditor
+                    buttons={draft.buttons}
+                    onChange={(next) => updateDraft('buttons', next)}
+                  />
+                </div>
               </div>
-            </div>
-          </section>
+            </SpotlightCard>
 
-          {/* 4. Link Mode & Publishing */}
-          <section className="rounded-3xl border border-[#DFD7CC] bg-white p-5 shadow-[0_6px_24px_rgba(26,24,22,0.03)] sm:p-6">
-            <h2 className="font-display mb-4 text-2xl font-semibold text-[#1A1816]">
-              4. QR Link Mode &amp; Publish
-            </h2>
+            {/* 4. QR Link Mode & Publish */}
+            <SpotlightCard delay={0.16}>
+              <div className="mb-4">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                  Step 04
+                </span>
+                <h2 className="tracking-display text-lg font-semibold text-foreground">
+                  QR Link Mode &amp; Publish
+                </h2>
+              </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => updateDraft('linkMode', 'live')}
-                className={`rounded-2xl border p-3.5 text-left transition ${
-                  draft.linkMode === 'live'
-                    ? 'border-[#1A1816] bg-[#FAF8F5] shadow-sm'
-                    : 'border-[#DFD7CC] bg-white hover:bg-[#FAF8F5]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#1A1816]">Live Editable Link</span>
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                    Recommended
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-[#686158]">
-                  Cloudflare KV. Ultra-short QRs you can update anytime without reprinting.
-                </p>
-              </button>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => updateDraft('linkMode', 'live')}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    draft.linkMode === 'live'
+                      ? 'border-foreground/40 bg-canvas shadow-xs'
+                      : 'border-hairline bg-card hover:bg-canvas/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      Live Editable Link
+                    </span>
+                    <span className="rounded-full border border-success/20 bg-success-soft px-2 py-0.5 text-[10px] font-semibold text-success">
+                      Recommended
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Cloudflare KV. Ultra-short QRs you can update anytime without reprinting.
+                  </p>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => updateDraft('linkMode', 'static')}
-                className={`rounded-2xl border p-3.5 text-left transition ${
-                  draft.linkMode === 'static'
-                    ? 'border-[#1A1816] bg-[#FAF8F5] shadow-sm'
-                    : 'border-[#DFD7CC] bg-white hover:bg-[#FAF8F5]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#1A1816]">Zero-Backend Static</span>
-                  <Link2 className="h-3.5 w-3.5 text-[#686158]" />
-                </div>
-                <p className="mt-1 text-[11px] text-[#686158]">
-                  Encodes config directly into <code className="font-mono">/g?r=...</code> with no
-                  database write.
-                </p>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => updateDraft('linkMode', 'static')}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    draft.linkMode === 'static'
+                      ? 'border-foreground/40 bg-canvas shadow-xs'
+                      : 'border-hairline bg-card hover:bg-canvas/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      Zero-Backend Static
+                    </span>
+                    <Link2 className="size-3.5 text-muted-foreground" />
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Encodes config directly into <code className="font-mono">/g?r=...</code> with no
+                    database write.
+                  </p>
+                </button>
+              </div>
 
-            {draft.linkMode === 'live' ? (
-              <div className="mt-4 space-y-3 rounded-2xl border border-[#DFD7CC] bg-[#FAF8F5] p-4">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4D473F]">
-                      Short Hotel Slug
-                    </label>
-                    <div className="mt-1 flex items-center rounded-xl border border-[#DFD7CC] bg-white px-3 py-2 focus-within:border-[#1A1816]">
-                      <span className="text-xs text-[#837B70]">/h/</span>
+              {draft.linkMode === 'live' ? (
+                <div className="mt-4 space-y-3 rounded-xl border border-hairline bg-canvas/60 p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-medium text-foreground">
+                        Short Hotel Slug
+                      </label>
+                      <div className="mt-1.5 flex items-center rounded-lg border border-input bg-card px-3 py-2 focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring">
+                        <span className="font-mono text-xs text-muted-foreground">/h/</span>
+                        <input
+                          type="text"
+                          value={draft.slug}
+                          onChange={(e) =>
+                            updateDraft(
+                              'slug',
+                              e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''),
+                            )
+                          }
+                          placeholder="sapphire"
+                          maxLength={50}
+                          className="min-w-0 flex-1 bg-transparent font-mono text-sm font-medium text-foreground outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-foreground">
+                        Manager PIN{' '}
+                        <span className="font-normal text-muted-foreground">(4–8 digits)</span>
+                      </label>
                       <input
-                        type="text"
-                        value={draft.slug}
+                        type="password"
+                        inputMode="numeric"
+                        value={managerPin}
                         onChange={(e) =>
-                          updateDraft('slug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))
+                          setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 8))
                         }
-                        placeholder="sapphire"
-                        maxLength={50}
-                        className="min-w-0 flex-1 bg-transparent text-sm font-medium text-[#1A1816] outline-none"
+                        placeholder="e.g. 2468"
+                        className="mt-1.5 w-full rounded-lg border border-input bg-card px-3 py-2 font-mono text-sm font-semibold tracking-[0.18em] text-foreground outline-none focus:border-foreground/40 focus:ring-2 focus:ring-ring"
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-[#4D473F]">
-                      Manager PIN <span className="font-normal text-[#837B70]">(4–8 digits)</span>
-                    </label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      value={managerPin}
-                      onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                      placeholder="e.g. 2468"
-                      className="mt-1 w-full rounded-xl border border-[#DFD7CC] bg-white px-3 py-2 text-sm font-semibold tracking-[0.18em] text-[#1A1816] outline-none focus:border-[#1A1816]"
-                    />
-                  </div>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePublishLive}
-                    disabled={publishBusy}
-                    className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-95 disabled:opacity-60"
-                    style={{ backgroundColor: draft.brandColor || '#1E3A34' }}
-                  >
-                    {publishBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CloudUpload className="h-3.5 w-3.5" />
-                    )}
-                    {publishBusy ? 'Saving to KV…' : 'Save Live Link to Cloudflare KV'}
-                  </button>
-
-                  {adminHref && (
-                    <a
-                      href={adminHref}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4CBBF] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#1A1816] transition hover:bg-[#EBE5DC]"
+                  <div className="flex flex-wrap items-center gap-2">
+                    <motion.button
+                      type="button"
+                      whileHover={{ y: -1 }}
+                      whileTap={{ scale: 0.97 }}
+                      onClick={handlePublishLive}
+                      disabled={publishBusy}
+                      className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-medium text-primary-foreground shadow-card transition hover:shadow-lift disabled:opacity-60"
                     >
-                      Open /admin/{normalizeSlug(draft.slug)}
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                      {publishBusy ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <CloudUpload className="size-3.5" />
+                      )}
+                      {publishBusy ? 'Saving to KV…' : 'Save Live Link'}
+                    </motion.button>
+
+                    {adminHref && (
+                      <a
+                        href={adminHref}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs font-medium text-foreground shadow-card transition hover:-translate-y-px hover:shadow-lift"
+                      >
+                        Open /admin/{normalizeSlug(draft.slug)}
+                        <ExternalLink className="size-3" />
+                      </a>
+                    )}
+                  </div>
+
+                  <p className="text-[11px] text-muted-foreground">
+                    PIN is hashed with SHA-256 + random salt on the Worker and never stored in plain
+                    text or in your browser draft.
+                  </p>
+
+                  {publishStatus && (
+                    <div
+                      className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                        publishStatus.kind === 'success'
+                          ? 'border-success/20 bg-success-soft text-success'
+                          : 'border-red-200 bg-red-50 text-red-800'
+                      }`}
+                    >
+                      {publishStatus.kind === 'success' ? (
+                        <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                      ) : (
+                        <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                      )}
+                      <span>{publishStatus.message}</span>
+                    </div>
                   )}
                 </div>
-
-                <p className="text-[11px] text-[#686158]">
-                  PIN is hashed with SHA-256 + random salt on the Worker and never stored in plain
-                  text or in your browser draft.
-                </p>
-
-                {publishStatus && (
-                  <div
-                    className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
-                      publishStatus.kind === 'success'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                        : 'border-red-200 bg-red-50 text-red-800'
-                    }`}
-                  >
-                    {publishStatus.kind === 'success' ? (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                    ) : (
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                    )}
-                    <span>{publishStatus.message}</span>
+              ) : (
+                <div className="mt-4 rounded-xl border border-hairline bg-canvas/60 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      Compact Static URL Size
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                        targetLink.isUnderLimit
+                          ? 'border border-success/20 bg-success-soft text-success'
+                          : 'border border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {targetLink.length} / {STATIC_URL_SOFT_LIMIT} chars
+                    </span>
                   </div>
-                )}
-              </div>
-            ) : (
-              <div className="mt-4 rounded-2xl border border-[#DFD7CC] bg-[#FAF8F5] p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#1A1816]">Compact Static URL Size</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                      targetLink.isUnderLimit
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {targetLink.length} / {STATIC_URL_SOFT_LIMIT} chars
-                  </span>
+                  {!targetLink.isUnderLimit && (
+                    <p className="mt-1.5 text-[11px] text-amber-800">
+                      Longer than {STATIC_URL_SOFT_LIMIT} characters. Still scannable, or switch to{' '}
+                      <strong>Live Editable Link</strong> for ultra-chunky permanent QR codes (and
+                      support for logos).
+                    </p>
+                  )}
+                  {draft.logoDataUrl && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Uploaded logos appear on printed PDFs &amp; standalone{' '}
+                      <code className="font-mono">guest.html</code>, not in static query URLs.
+                    </p>
+                  )}
                 </div>
-                {!targetLink.isUnderLimit && (
-                  <p className="mt-1.5 text-[11px] text-amber-800">
-                    Longer than {STATIC_URL_SOFT_LIMIT} characters. Still scannable, or switch to{' '}
-                    <strong>Live Editable Link</strong> for ultra-chunky permanent QR codes (and
-                    support for logos).
-                  </p>
-                )}
-                {draft.logoDataUrl && (
-                  <p className="mt-1 text-[11px] text-[#686158]">
-                    Note: uploaded logos are included on printed PDFs &amp; standalone{' '}
-                    <code className="font-mono">guest.html</code>, not in static query URLs.
-                  </p>
-                )}
-              </div>
-            )}
+              )}
 
-            {/* Self-host & PDF export strip */}
-            <div className="mt-4 flex flex-wrap gap-2 border-t border-[#EAE3D8] pt-4">
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                disabled={pdfProgress !== null}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white transition hover:opacity-95 disabled:opacity-60"
-                style={{ backgroundColor: draft.brandColor || '#1E3A34' }}
-              >
-                <Printer className="h-3.5 w-3.5" />
-                {pdfProgress
-                  ? `Generating ${pdfProgress.current}/${pdfProgress.total}…`
-                  : `Download Vector A6 PDF (${rawRoomCount || 0} pages)`}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadGuestHtml}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4CBBF] bg-white px-4 py-2.5 text-xs font-semibold text-[#1A1816] transition hover:bg-[#FAF8F5]"
-              >
-                <FileCode2 className="h-3.5 w-3.5" />
-                Download guest.html
-              </button>
-            </div>
-          </section>
-        </div>
-
-        {/* Right Sticky Live Preview */}
-        <aside className="lg:sticky lg:top-[76px] lg:self-start">
-          <div className="rounded-3xl border border-[#DFD7CC] bg-[#EFEAE2] p-4 shadow-[0_12px_36px_rgba(26,24,22,0.06)] sm:p-5">
-            {/* Preview Tabs */}
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <div className="inline-flex rounded-xl bg-[#E3DCD1] p-1">
-                <button
+              {/* Export Actions */}
+              <div className="mt-4 flex flex-wrap gap-2 border-t border-hairline pt-4">
+                <motion.button
                   type="button"
-                  onClick={() => setPreviewTab('card')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    previewTab === 'card'
-                      ? 'bg-white text-[#1A1816] shadow-sm'
-                      : 'text-[#686158] hover:text-[#1A1816]'
-                  }`}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handleDownloadPdf}
+                  disabled={pdfProgress !== null}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-xs font-medium text-primary-foreground shadow-card transition hover:shadow-lift disabled:opacity-60"
                 >
-                  <Printer className="h-3.5 w-3.5" />
-                  A6 Tent Card
-                </button>
-                <button
+                  <Printer className="size-3.5" />
+                  {pdfProgress
+                    ? `Generating ${pdfProgress.current}/${pdfProgress.total}…`
+                    : `Download Vector A6 PDF (${rawRoomCount} pages)`}
+                </motion.button>
+                <motion.button
                   type="button"
-                  onClick={() => setPreviewTab('mobile')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    previewTab === 'mobile'
-                      ? 'bg-white text-[#1A1816] shadow-sm'
-                      : 'text-[#686158] hover:text-[#1A1816]'
-                  }`}
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.97 }}
+                  onClick={handleDownloadGuestHtml}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-4 py-2.5 text-xs font-medium text-foreground shadow-card transition hover:shadow-lift"
                 >
-                  <Smartphone className="h-3.5 w-3.5" />
-                  Mobile Guest
-                </button>
+                  <FileCode2 className="size-3.5" />
+                  Download guest.html
+                </motion.button>
               </div>
-
-              {/* Sample Room Switcher */}
-              <div className="flex items-center gap-1 rounded-xl border border-[#D4CBBF] bg-white px-1 py-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRoomIndex((idx) => (idx - 1 + parsedRooms.length) % parsedRooms.length)
-                  }
-                  disabled={parsedRooms.length <= 1}
-                  aria-label="Previous room"
-                  className="rounded-lg p-1 text-[#686158] hover:bg-[#F6F3EE] disabled:opacity-30"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <select
-                  value={safeRoomIndex}
-                  onChange={(e) => setRoomIndex(Number(e.target.value))}
-                  aria-label="Select sample room"
-                  className="max-w-[92px] bg-transparent px-1 text-xs font-semibold text-[#1A1816] outline-none"
-                >
-                  {parsedRooms.map((r, i) => (
-                    <option key={r} value={i}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => setRoomIndex((idx) => (idx + 1) % parsedRooms.length)}
-                  disabled={parsedRooms.length <= 1}
-                  aria-label="Next room"
-                  className="rounded-lg p-1 text-[#686158] hover:bg-[#F6F3EE] disabled:opacity-30"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Preview Stage */}
-            {previewTab === 'card' ? (
-              <div className="py-2">
-                <TentCardPreview draft={draft} room={sampleRoom} origin={qrOrigin} />
-                <p className="mt-3 text-center text-[11px] text-[#686158]">
-                  A6 (105 &times; 148 mm) &middot; Vector QR (ECC M, 4-module quiet zone)
-                </p>
-              </div>
-            ) : (
-              <div className="mx-auto w-full max-w-[360px] rounded-[36px] border-[8px] border-[#1A1816] bg-[#F6F3EE] p-3 shadow-[0_24px_60px_rgba(26,24,22,0.2)]">
-                <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-[#1A1816]/15" />
-                <div className="max-h-[560px] overflow-y-auto px-1 pb-2">
-                  <GuestConciergeCard config={draft} room={sampleRoom} compact />
-                </div>
-              </div>
-            )}
-
-            {/* Encoded QR URL Bar */}
-            <div className="mt-4 rounded-2xl border border-[#DFD7CC] bg-white p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#686158]">
-                  QR Target URL ({targetLink.length} chars)
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleCopyUrl}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#F6F3EE] px-2 py-1 text-[11px] font-semibold text-[#1A1816] hover:bg-[#EBE5DC]"
-                  >
-                    {copiedUrl ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
-                    {copiedUrl ? 'Copied' : 'Copy'}
-                  </button>
-                  <a
-                    href={liveOpenHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#F6F3EE] px-2 py-1 text-[11px] font-semibold text-[#1A1816] hover:bg-[#EBE5DC]"
-                  >
-                    Open
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                </div>
-              </div>
-              <p className="mt-1.5 break-all font-mono text-[11px] text-[#4D473F]">
-                {targetLink.url}
-              </p>
-            </div>
+            </SpotlightCard>
           </div>
-        </aside>
+
+          {/* Right Sticky Obsidian 3D Showcase Stage */}
+          <aside className="lg:sticky lg:top-[76px] lg:self-start">
+            <InteractiveStage
+              draft={draft}
+              parsedRooms={parsedRooms}
+              rawRoomCount={rawRoomCount}
+              roomIndex={safeRoomIndex}
+              direction={direction}
+              previewTab={previewTab}
+              onTabChange={setPreviewTab}
+              onSelectRoom={handleSelectRoom}
+              qrOrigin={qrOrigin}
+              targetUrl={targetLink.url}
+              targetLength={targetLink.length}
+              copiedUrl={copiedUrl}
+              onCopyUrl={handleCopyUrl}
+              liveOpenHref={liveOpenHref}
+            />
+          </aside>
+        </div>
       </main>
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
+      />
     </div>
   )
 }

@@ -32,11 +32,11 @@ export function ActionButtonsEditor({ buttons, onChange }: ActionButtonsEditorPr
   }
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2">
       {buttons.map((btn, index) => (
         <div
           key={btn.id}
-          className="flex items-center gap-2 rounded-xl border border-[#DFD7CC] bg-[#FAF8F5] px-2.5 py-1.5 transition-colors focus-within:border-[#1A1816]/40"
+          className="flex items-center gap-1.5 rounded-xl border border-hairline bg-canvas/70 px-2.5 py-1.5 transition-colors focus-within:border-foreground/30 focus-within:bg-card"
         >
           <input
             type="text"
@@ -44,33 +44,33 @@ export function ActionButtonsEditor({ buttons, onChange }: ActionButtonsEditorPr
             maxLength={60}
             onChange={(e) => updateLabel(index, e.target.value)}
             placeholder="Button label"
-            className="min-w-0 flex-1 bg-transparent py-1 text-sm text-[#1A1816] outline-none placeholder:text-[#9A9287]"
+            className="min-w-0 flex-1 bg-transparent py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
           />
           <button
             type="button"
             onClick={() => moveButton(index, -1)}
             disabled={index === 0}
             aria-label="Move up"
-            className="rounded-lg p-1.5 text-[#686158] transition hover:bg-[#EBE5DC] hover:text-[#1A1816] disabled:opacity-30"
+            className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-30"
           >
-            <ArrowUp className="h-3.5 w-3.5" />
+            <ArrowUp className="size-3.5" />
           </button>
           <button
             type="button"
             onClick={() => moveButton(index, 1)}
             disabled={index === buttons.length - 1}
             aria-label="Move down"
-            className="rounded-lg p-1.5 text-[#686158] transition hover:bg-[#EBE5DC] hover:text-[#1A1816] disabled:opacity-30"
+            className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-30"
           >
-            <ArrowDown className="h-3.5 w-3.5" />
+            <ArrowDown className="size-3.5" />
           </button>
           <button
             type="button"
             onClick={() => removeButton(index)}
             aria-label="Remove button"
-            className="rounded-lg p-1.5 text-[#686158] transition hover:bg-red-50 hover:text-red-700"
+            className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-red-50 hover:text-destructive"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="size-3.5" />
           </button>
         </div>
       ))}
@@ -79,9 +79,9 @@ export function ActionButtonsEditor({ buttons, onChange }: ActionButtonsEditorPr
         type="button"
         onClick={addButton}
         disabled={buttons.length >= MAX_BUTTONS}
-        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#C9BFAF] px-3 py-2 text-xs font-semibold text-[#4D473F] transition hover:border-[#1A1816] hover:bg-[#FAF8F5] disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-input px-3 py-2 text-xs font-medium text-muted-foreground transition hover:border-foreground/30 hover:bg-canvas hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
       >
-        <Plus className="h-3.5 w-3.5" />
+        <Plus className="size-3.5" />
         Add Quick Request ({buttons.length}/{MAX_BUTTONS})
       </button>
     </div>

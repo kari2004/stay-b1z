@@ -239,15 +239,19 @@ export async function generateTentCardsPdf(
       color: rgb(1, 1, 1),
     })
 
-    // QR section
+    // QR section (explicitly reserve footer zone so caption never touches hours or URL)
     const { url: targetUrl } = buildRoomTargetUrl(draft, room, origin)
+    const footerTopY = metaLine ? 64 : 42
 
     if (showWifiQr && wifiPayload) {
-      const qrSize = 114
       const gap = 14
+      const captionReserve = 48
+      const maxQrByHeight = Math.max(76, badgeY - 14 - captionReserve - footerTopY)
+      const maxQrByWidth = (A6_WIDTH - 48 - gap) / 2
+      const qrSize = Math.min(114, maxQrByWidth, maxQrByHeight)
       const totalWidth = qrSize * 2 + gap
       const startX = (A6_WIDTH - totalWidth) / 2
-      const qrY = badgeY - 18 - qrSize
+      const qrY = badgeY - 14 - qrSize
 
       drawVectorQr(page, targetUrl, startX, qrY, qrSize)
       drawVectorQr(page, wifiPayload, startX + qrSize + gap, qrY, qrSize)
@@ -274,9 +278,9 @@ export async function generateTentCardsPdf(
       drawCenteredText(
         page,
         `Scan for room requests, Wi-Fi & reception`,
-        labelY - 18,
+        labelY - 15,
         sansRegular,
-        8.5,
+        8,
         muted,
         A6_WIDTH - 48,
       )
@@ -284,23 +288,25 @@ export async function generateTentCardsPdf(
         drawCenteredText(
           page,
           `Network: ${ssidSafe}`,
-          labelY - 31,
+          labelY - 27,
           sansBold,
-          8,
+          7.8,
           ink,
           A6_WIDTH - 48,
         )
       }
     } else {
-      const qrSize = Math.min(168, badgeY - 96)
+      const captionReserve = 36
+      const maxQrByHeight = Math.max(96, badgeY - 14 - captionReserve - footerTopY)
+      const qrSize = Math.min(162, maxQrByHeight)
       const qrX = (A6_WIDTH - qrSize) / 2
-      const qrY = badgeY - 16 - qrSize
+      const qrY = badgeY - 14 - qrSize
       drawVectorQr(page, targetUrl, qrX, qrY, qrSize)
 
       drawCenteredText(
         page,
         'SCAN FOR CONCIERGE',
-        qrY - 16,
+        qrY - 15,
         sansBold,
         8.5,
         ink,
@@ -309,23 +315,30 @@ export async function generateTentCardsPdf(
       drawCenteredText(
         page,
         'Wi-Fi details, room requests & reception',
-        qrY - 29,
+        qrY - 27,
         sansRegular,
-        8.5,
+        8,
         muted,
         A6_WIDTH - 48,
       )
     }
 
-    // Bottom info strip
+    // Bottom separator rule + info strip (generous spacing above 12pt bottom frame)
+    page.drawLine({
+      start: { x: 28, y: metaLine ? 56 : 36 },
+      end: { x: A6_WIDTH - 28, y: metaLine ? 56 : 36 },
+      thickness: 0.5,
+      color: hairline,
+    })
+
     if (metaLine) {
-      drawCenteredText(page, metaLine, 42, sansRegular, 8, ink, A6_WIDTH - 44)
+      drawCenteredText(page, metaLine, 41, sansBold, 7.8, ink, A6_WIDTH - 44)
     }
 
     const displayLink =
       draft.linkMode === 'live'
         ? `stay.b1z.app/h/${toPdfSafeText(draft.slug || 'hotel')}?r=${toPdfSafeText(room)}`
-        : 'Powered by stay.b1z.app'
+        : 'stay.b1z.app'
     drawCenteredText(page, displayLink, 24, sansRegular, 6.8, muted, A6_WIDTH - 44)
 
     onProgress?.(i + 1, rooms.length)

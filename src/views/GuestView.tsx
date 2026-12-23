@@ -61,33 +61,46 @@ export function GuestView({ mode, slug = '', search }: GuestViewProps) {
   const loading = mode === 'live' && liveState?.slug !== slug
   const error = mode === 'live' && liveState?.slug === slug ? liveState.error : null
   const config = staticData ? staticData.config : liveState?.slug === slug ? liveState.config : null
+  const brand = config?.brandColor || '#1E3A34'
 
   return (
-    <main className="min-h-screen bg-[#F6F3EE] px-4 py-6 sm:py-10">
-      {loading && (
-        <div className="mx-auto flex max-w-[440px] flex-col items-center justify-center rounded-[26px] border border-[#DFD7CC] bg-white px-6 py-16 text-center shadow-[0_14px_40px_rgba(26,24,22,0.05)]">
-          <Loader2 className="h-6 w-6 animate-spin text-[#1E3A34]" />
-          <p className="mt-3 text-sm font-medium text-[#686158]">Loading your concierge…</p>
-        </div>
-      )}
+    <main className="relative min-h-screen overflow-hidden bg-canvas px-4 py-6 sm:py-10">
+      {/* Subtle ambient hotel brand glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 -top-28 -z-0 mx-auto h-72 max-w-lg rounded-full opacity-[0.14] blur-3xl transition-colors duration-700"
+        style={{ backgroundColor: brand }}
+      />
+      <div aria-hidden="true" className="dot-grid pointer-events-none fixed inset-0 -z-0 opacity-40" />
 
-      {!loading && error && (
-        <div className="mx-auto max-w-[440px] rounded-[26px] border border-[#DFD7CC] bg-white px-6 py-12 text-center shadow-[0_14px_40px_rgba(26,24,22,0.05)]">
-          <AlertCircle className="mx-auto h-8 w-8 text-amber-700" />
-          <h1 className="font-display mt-3 text-2xl font-semibold text-[#1A1816]">
-            Concierge Unavailable
-          </h1>
-          <p className="mt-2 text-sm text-[#686158]">{error}</p>
-          <a
-            href="/"
-            className="mt-6 inline-flex items-center justify-center rounded-xl bg-[#1A1816] px-4 py-2.5 text-xs font-semibold text-white"
-          >
-            Open Stay by b1z Studio
-          </a>
-        </div>
-      )}
+      <div className="relative z-10">
+        {loading && (
+          <div className="mx-auto flex max-w-[440px] flex-col items-center justify-center rounded-[26px] border border-hairline bg-card px-6 py-16 text-center shadow-card">
+            <Loader2 className="size-6 animate-spin text-foreground" />
+            <p className="mt-3 text-sm font-medium text-muted-foreground">
+              Loading your concierge…
+            </p>
+          </div>
+        )}
 
-      {!loading && !error && config && <GuestConciergeCard config={config} room={room} />}
+        {!loading && error && (
+          <div className="mx-auto max-w-[440px] rounded-[26px] border border-hairline bg-card px-6 py-12 text-center shadow-card">
+            <AlertCircle className="mx-auto size-8 text-amber-600" />
+            <h1 className="font-display mt-3 text-2xl font-semibold text-foreground">
+              Concierge Unavailable
+            </h1>
+            <p className="mt-2 text-sm text-muted-foreground">{error}</p>
+            <a
+              href="/"
+              className="mt-6 inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2.5 text-xs font-medium text-primary-foreground shadow-card transition hover:-translate-y-px hover:shadow-lift"
+            >
+              Open Stay by b1z Studio
+            </a>
+          </div>
+        )}
+
+        {!loading && !error && config && <GuestConciergeCard config={config} room={room} />}
+      </div>
     </main>
   )
 }
